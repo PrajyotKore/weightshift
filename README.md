@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="weightshift logo" width="220" />
+</p>
+
 # weightshift
 
 [[https://img.shields.io/pypi/v/weightshift]](https://pypi.org/project/weightshift/)
