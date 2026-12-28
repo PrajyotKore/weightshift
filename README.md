@@ -5,6 +5,7 @@
 [[https://img.shields.io/badge/License-MIT-blue.svg]](LICENSE)
 [[https://img.shields.io/badge/python-3.10+-blue.svg]](https://www.python.org/downloads/)
 
+
 A lightweight PyTorch library for **task-conditioned hybrid weight-transfer initialization**. Given a pretrained Transformer teacher, a small calibration set from task X, and a smaller student config, `weightshift` builds a smaller, structurally valid student checkpoint ready for fast recovery fine-tuning.
 
 ## Verified Results (WikiText-2, Single Colab GPU)
