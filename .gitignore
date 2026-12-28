@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.venv/
+*.safetensors
+*.bin
+*.pt
+*.pth
+compression_report.json
+*_student/

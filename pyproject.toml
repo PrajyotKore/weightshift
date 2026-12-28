@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "weightshift"
+version = "0.3.0"
+description = "Hybrid task-conditioned weight-transfer initializer combining orthogonal PCA residual slicing with activation-weighted GQA/SwiGLU pruning and LoRA/KL recovery."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "Prajyot Kore" }
+]
+keywords = ["llm", "compression", "pruning", "pca", "knowledge-distillation", "pytorch"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+hf = [
+    "transformers>=4.44.0",
+    "datasets>=2.20.0",
+    "accelerate>=0.33.0",
+    "safetensors>=0.4.3",
+]
+lora = [
+    "peft>=0.12.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/PrajyotKore/weightshift"
+Repository = "https://github.com/PrajyotKore/weightshift"
+Issues = "https://github.com/PrajyotKore/weightshift/issues"
+
+[project.scripts]
+weightshift-compress = "weightshift.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["weightshift*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
