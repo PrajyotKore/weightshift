@@ -1,9 +1,12 @@
 # weightshift
 
-[[https://github.com/PrajyotKore/weightshift/actions/workflows/ci.yml/badge.svg]](https://github.com/PrajyotKore/weightshift/actions/workflows/ci.yml)
-[[https://img.shields.io/pypi/v/weightshift.svg]](https://pypi.org/project/weightshift/)
-[[https://img.shields.io/badge/License-MIT-blue.svg]](LICENSE)
-[[https://img.shields.io/badge/python-3.10+-blue.svg]](https://www.python.org/downloads/)
+<p>
+  <a href="https://github.com/PrajyotKore/weightshift/actions/workflows/ci.yml"><img src="https://github.com/PrajyotKore/weightshift/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://pypi.org/project/weightshift/"><img src="https://img.shields.io/pypi/v/weightshift.svg" alt="PyPI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.10+-blue.svg" alt="Python 3.10+" /></a>
+</p>
+
 
 
 A lightweight PyTorch library for **task-conditioned hybrid weight-transfer initialization**. Given a pretrained Transformer teacher, a small calibration set from task X, and a smaller student config, `weightshift` builds a smaller, structurally valid student checkpoint ready for fast recovery fine-tuning.
