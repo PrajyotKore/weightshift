@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="weightshift logo" width="140" />
+</p>
+
 # weightshift
 
 <p>
