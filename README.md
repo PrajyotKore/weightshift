@@ -1,5 +1,6 @@
 # weightshift
 
+[[https://img.shields.io/pypi/v/weightshift]](https://pypi.org/project/weightshift/)
 [![CI](https://github.com/PrajyotKore/weightshift/actions/workflows/ci.yml/badge.svg)](https://github.com/PrajyotKore/weightshift/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
@@ -28,10 +29,10 @@ A lightweight PyTorch library for **task-conditioned hybrid weight-transfer init
 
 ```bash
 # Core (PyTorch only)
-pip install git+https://github.com/PrajyotKore/weightshift.git
+pip install weightshift
 
 # With Hugging Face CausalLM CLI + optional LoRA recovery
-pip install "weightshift[hf,lora] @ git+https://github.com/PrajyotKore/weightshift.git"
+pip install "weightshift[hf,lora]"
 ```
 
 ## Quickstart

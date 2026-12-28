@@ -17,6 +17,7 @@ So I built **`weightshift`**, a lightweight open-source PyTorch library that com
 - Hybrid `weightshift` (`429.1M`, zero-shot): `5.5352` CE (**253.45 PPL**, `98.06%` PCA variance retained)
 - Hybrid `weightshift` + 40 micro-steps KL+CE recovery: `4.7500` CE (**115.58 PPL**)
 
+Install: `pip install weightshift` (`pip install "weightshift[hf,lora]"`)
 Code (MIT licensed): https://github.com/PrajyotKore/weightshift
 
 Feedback, benchmarks on Llama-3.2 / Qwen2.5-3B+, and PRs (especially ViT/GPT-2 adapter wrappers!) are very welcome.
