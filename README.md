@@ -11,15 +11,17 @@
 
 A lightweight PyTorch library for **task-conditioned hybrid weight-transfer initialization**. Given a pretrained Transformer teacher, a small calibration set from task X, and a smaller student config, `weightshift` builds a smaller, structurally valid student checkpoint ready for fast recovery fine-tuning.
 
-## Verified Results (WikiText-2, Single Colab Tesla T4 GPU)
+## Verified Results (WikiText-2, Zero-Shot on Single Colab GPU)
 
-| Teacher Model | Compression Ratio | Uniform Selection Zero-Shot PPL | Hybrid `weightshift` Zero-Shot PPL | Residual PCA Var | After Recovery |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **`Qwen/Qwen2.5-0.5B`** (`494.0M → 429.1M`) | 86.85% | 100,713.07 (CE 11.5200) | **253.45** (CE 5.5352) | 0.9806 | **115.58** (40 KL+CE steps) |
-| **`Qwen/Qwen2.5-1.5B`** (`1.54B → 792.8M`) | **51.36%** | 250,117.85 (CE 12.4297) | **2,792.16** (CE 7.9346) | 0.9574 | Pending recovery run |
-| **`Qwen/Qwen2.5-3B`** (3.09B → 1.65B, L4) | 53.56% | 18,988.00 | **1,614.40** | 0.9705 | — |
+| Model | Params | Ratio | Uniform Selection PPL | Hybrid `weightshift` PPL | PCA Var | Notes |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`Qwen/Qwen2.5-0.5B`** (T4) | 494M → 429M | 86.85% | 100,713.07 | **253.45** | 0.9806 | Teacher: 18.96; **115.58** after 40 KL+CE steps |
+| **`Qwen/Qwen2.5-1.5B`** (T4) | 1.54B → 793M | 51.36% | 250,117.85 | **2,792.16** | 0.9574 | ~90× lower zero-shot PPL |
+| **`Qwen/Qwen2.5-3B`** (L4) | 3.09B → 1.65B | 53.56% | 18,988.00 | **1,614.40** | 0.9705 | ~12× lower zero-shot PPL |
+| **`TinyLlama-1.1B-Chat-v1.0`** | 1.10B → 0.53B | 47.87% | 24,003.08 | **2,900.55** | 0.9504 | Teacher: 11.26 (~8× lower PPL) |
+| **`HuggingFaceTB/SmolLM2-1.7B`** | 1.71B → 1.19B | 69.69% | 529,499.50 | **114.68** | 1.0000 | Teacher: 12.02 (MLP + depth compression, **~4,617×** lower PPL) |
 
-`Qwen2.5-0.5B` teacher baseline eval CE: **2.9423 (18.96 PPL)**. At **~49% parameter reduction** on `Qwen2.5-1.5B`, `weightshift` still achieved **~90x lower zero-shot perplexity** than Uniform Selection in a single calibration pass.
+Run across models with `pip install "weightshift[hf,lora]"`.
 
 ## How It Works
 
