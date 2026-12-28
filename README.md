@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="weightshift logo" width="140" />
+  <img src="assets/logo.png" alt="weightshift logo" width="320" />
 </p>
 
 # weightshift
