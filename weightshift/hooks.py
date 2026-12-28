@@ -14,7 +14,9 @@ class ActivationCollector:
     """Collects streaming statistics with bounded memory (no full activation dumps).
 
     Tracks:
-    - Pooled residual-stream uncentered covariance (d_model x d_model) in float64
+    - Per-layer residual-stream uncentered covariance (d_model x d_model) in float64
+      so layers can be trace-normalized before pooling (prevents loud late layers
+      from dominating the global PCA basis Q).
     - Per-layer MLP intermediate activation mean squared scores (intermediate_size,)
     - Per-layer KV-group attention output L2 scores (n_kv_heads,)
     - Per-layer block importance scores via mean cosine distance (1 - cos(in, out))
@@ -29,10 +31,12 @@ class ActivationCollector:
         self.head_dim = adapter.head_dim
         self.intermediate_size = adapter.intermediate_size
 
-        # Float64 accumulation prevents catastrophic cancellation on covariance.
-        self.residual_cov = torch.zeros(
-            (self.d_model, self.d_model), dtype=torch.float64
-        )
+        # Per-layer float64 accumulation prevents loud layers from hijacking PCA.
+        self.layer_residual_covs = [
+            torch.zeros((self.d_model, self.d_model), dtype=torch.float64)
+            for _ in range(self.n_layers)
+        ]
+        self.layer_residual_tokens = [0 for _ in range(self.n_layers)]
         self.residual_tokens = 0
 
         self.mlp_scores = [
@@ -62,19 +66,19 @@ class ActivationCollector:
             mlp_down = self.adapter.get_mlp_down(idx)
             attn_out = self.adapter.get_attn_out(idx)
 
-            def make_residual_hook():
+            def make_residual_hook(layer_idx: int):
                 def hook(_module: torch.nn.Module, _inp: tuple, out: torch.Tensor) -> None:
                     h = out.detach().reshape(-1, self.d_model).to(
                         device="cpu", dtype=torch.float64
                     )
-                    self.residual_cov += h.T @ h
+                    self.layer_residual_covs[layer_idx] += h.T @ h
+                    self.layer_residual_tokens[layer_idx] += h.shape[0]
                     self.residual_tokens += h.shape[0]
 
                 return hook
 
             def make_mlp_hook(layer_idx: int):
                 def hook(_module: torch.nn.Module, inp: tuple, _out: torch.Tensor) -> None:
-                    # Input to down_proj is the post-activation gated hidden state.
                     h = inp[0].detach().reshape(-1, self.intermediate_size).to(
                         device="cpu", dtype=torch.float64
                     )
@@ -85,11 +89,9 @@ class ActivationCollector:
 
             def make_attn_hook(layer_idx: int):
                 def hook(_module: torch.nn.Module, inp: tuple, _out: torch.Tensor) -> None:
-                    # Input to o_proj has shape (..., n_heads * head_dim).
                     h = inp[0].detach().reshape(
                         -1, self.n_kv_heads, groups_per_kv, self.head_dim
                     ).to(device="cpu", dtype=torch.float64)
-                    # Sum squared energy per KV group across query heads and head_dim.
                     energy = (h * h).sum(dim=(0, 2, 3))
                     self.kv_group_scores[layer_idx] += energy
                     self.attn_tokens[layer_idx] += h.shape[0]
@@ -108,8 +110,8 @@ class ActivationCollector:
 
                 return hook
 
-            self._handles.append(attn_norm.register_forward_hook(make_residual_hook()))
-            self._handles.append(mlp_norm.register_forward_hook(make_residual_hook()))
+            self._handles.append(attn_norm.register_forward_hook(make_residual_hook(idx)))
+            self._handles.append(mlp_norm.register_forward_hook(make_residual_hook(idx)))
             self._handles.append(mlp_down.register_forward_hook(make_mlp_hook(idx)))
             self._handles.append(attn_out.register_forward_hook(make_attn_hook(idx)))
             self._handles.append(layer_mod.register_forward_hook(make_block_hook(idx)))
@@ -157,25 +159,45 @@ class ActivationCollector:
                 "Calibration loader yielded zero tokens; cannot compute activation stats."
             )
 
-    def normalized_covariance(self, eps: float = 1e-6) -> torch.Tensor:
-        cov = self.residual_cov / float(self.residual_tokens)
+    def normalized_covariance(
+        self, eps: float = 1e-6, trace_normalize: bool = True
+    ) -> torch.Tensor:
+        """Return pooled residual covariance, optionally trace-normalized per layer.
+
+        When ``trace_normalize=True``, every layer contributes equal total variance
+        (unit trace) to the global PCA basis, preventing high-norm late layers from
+        dominating early layers.
+        """
+        pooled = torch.zeros((self.d_model, self.d_model), dtype=torch.float64)
+        if trace_normalize:
+            active = 0
+            for cov_l, tok_l in zip(self.layer_residual_covs, self.layer_residual_tokens):
+                if tok_l <= 0:
+                    continue
+                c = cov_l / float(tok_l)
+                tr = float(torch.trace(c).item())
+                if tr > 0.0:
+                    c = c / tr
+                pooled += c
+                active += 1
+            if active > 0:
+                pooled = pooled / float(active)
+        else:
+            for cov_l in self.layer_residual_covs:
+                pooled += cov_l
+            pooled = pooled / float(self.residual_tokens)
+
         # Symmetrize to guard against floating-point asymmetry.
-        cov = 0.5 * (cov + cov.T)
+        pooled = 0.5 * (pooled + pooled.T)
         if eps > 0:
-            cov = cov + eps * torch.eye(self.d_model, dtype=torch.float64)
-        return cov
+            pooled = pooled + eps * torch.eye(self.d_model, dtype=torch.float64)
+        return pooled
 
     def normalized_mlp_scores(self) -> list[torch.Tensor]:
-        return [
-            s / max(1, t) for s, t in zip(self.mlp_scores, self.mlp_tokens)
-        ]
+        return [s / max(1, t) for s, t in zip(self.mlp_scores, self.mlp_tokens)]
 
     def normalized_kv_scores(self) -> list[torch.Tensor]:
-        return [
-            s / max(1, t) for s, t in zip(self.kv_group_scores, self.attn_tokens)
-        ]
+        return [s / max(1, t) for s, t in zip(self.kv_group_scores, self.attn_tokens)]
 
     def block_importance_scores(self) -> list[float]:
-        return [
-            d / max(1, t) for d, t in zip(self.block_cos_dist, self.block_tokens)
-        ]
+        return [d / max(1, t) for d, t in zip(self.block_cos_dist, self.block_tokens)]

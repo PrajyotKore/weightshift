@@ -25,6 +25,7 @@ from weightshift.surgery import (
     build_selection_matrix,
     count_parameters,
     fold_all_rmsnorms,
+    is_tied_embed_and_head,
     transfer_projected_weights,
 )
 
@@ -65,11 +66,7 @@ def verify_rotation_equivalence(
     Q: torch.Tensor | None = None,
     atol: float = 1e-4,
 ) -> float:
-    """Verify exact orthogonal rotation invariance before any slicing occurs.
-
-    Clones the teacher, folds RMSNorm scales, rotates by Q (or a random
-    orthogonal matrix if omitted), and returns max absolute logit difference.
-    """
+    """Verify exact orthogonal rotation invariance before any slicing occurs."""
     orig_model = teacher_adapter.model
     orig_model.eval()
     with torch.no_grad():
@@ -111,19 +108,17 @@ def compress_init(
     """Build a smaller student initialized from a teacher via hybrid weight transfer.
 
     Does NOT mutate the caller's teacher model.
-
-    Args:
-        teacher_adapter: Adapter wrapping the pretrained teacher model.
-        target_config: Desired student dimensions.
-        calibration_loader: Task calibration batches (required for PCA or
-            activation-magnitude strategies).
-        config: Optional strategy configuration. Defaults to full hybrid mode.
-
-    Returns:
-        (student_adapter, CompressionReport)
     """
     cfg = config or CompressionConfig()
     _validate_target_fits_teacher(teacher_adapter, target_config)
+
+    report_warnings: list[str] = []
+    if is_tied_embed_and_head(teacher_adapter):
+        extra_head_params = teacher_adapter.vocab_size * target_config.d_model
+        report_warnings.append(
+            f"Teacher has tied embed_tokens/lm_head; untying adds "
+            f"{extra_head_params:,} student lm_head parameters."
+        )
 
     needs_calibration = (
         cfg.residual_strategy == "pca_slice"
@@ -136,8 +131,6 @@ def compress_init(
             "calibration_loader is required when using PCA or activation-based strategies."
         )
 
-    # Clone teacher and fold RMSNorms up front so we run exactly one calibration pass
-    # in the exact rotationally invariant basis.
     teacher_copy_model = copy.deepcopy(teacher_adapter.model)
     teacher_work = type(teacher_adapter)(teacher_copy_model)
     fold_all_rmsnorms(teacher_work)
@@ -156,7 +149,10 @@ def compress_init(
     explained_var: float | None = None
     if cfg.residual_strategy == "pca_slice":
         assert collector is not None
-        cov = collector.normalized_covariance(eps=cfg.covariance_eps)
+        cov = collector.normalized_covariance(
+            eps=cfg.covariance_eps,
+            trace_normalize=cfg.trace_normalize_covariance,
+        )
         Q, explained_var = compute_pca_basis(cov, target_dim=target_config.d_model)
         residual_proj = Q[:, : target_config.d_model]
     elif cfg.residual_strategy == "uniform_select":
@@ -223,12 +219,12 @@ def compress_init(
 
     # 4. Build empty student and execute coupled weight-space transfer.
     student_adapter = teacher_work.build_empty_student(target_config)
-    # Sync transformers v5 strict config.layer_types with kept teacher layers.
-    s_cfg = getattr(student_adapter.model, 'config', None)
-    if s_cfg is not None and getattr(s_cfg, 'layer_types', None) is not None:
+    s_cfg = getattr(student_adapter.model, "config", None)
+    if s_cfg is not None and getattr(s_cfg, "layer_types", None) is not None:
         orig_types = list(s_cfg.layer_types)
         if len(orig_types) == teacher_work.num_layers:
             s_cfg.layer_types = [orig_types[i] for i in kept_layers]
+
     transfer_projected_weights(
         teacher=teacher_work,
         student=student_adapter,
@@ -236,6 +232,7 @@ def compress_init(
         kept_layers=kept_layers,
         kept_kv_groups_per_layer=kept_kv_per_layer,
         kept_mlp_indices_per_layer=kept_mlp_per_layer,
+        allow_head_dim_slice=cfg.allow_head_dim_slice,
     )
 
     teacher_params = count_parameters(teacher_adapter.model)
@@ -256,5 +253,6 @@ def compress_init(
             "depth": cfg.depth_strategy,
         },
         layer_reports=layer_reports,
+        warnings=report_warnings,
     )
     return student_adapter, report

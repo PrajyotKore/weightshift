@@ -16,7 +16,7 @@ def _fold_norm_into_linear(norm_weight: torch.Tensor, linear: nn.Linear) -> None
     linear.weight.data.copy_(w.to(linear.weight.dtype))
 
 
-def _is_tied_embed_and_head(adapter: TransformerAdapter) -> bool:
+def is_tied_embed_and_head(adapter: TransformerAdapter) -> bool:
     """Check whether embed_tokens.weight and lm_head.weight share the same storage."""
     emb_w = adapter.get_embed_tokens().weight
     head_w = adapter.get_lm_head().weight
@@ -29,12 +29,8 @@ def fold_all_rmsnorms(adapter: TransformerAdapter) -> None:
 
     After folding, every RMSNorm weight is identically 1.0, turning each norm
     into pure radial scaling that commutes with any orthogonal matrix Q.
-
-    Note:
-        If embed_tokens and lm_head share tied weights, lm_head is untied
-        before folding final_norm so the input embedding is not corrupted.
     """
-    if _is_tied_embed_and_head(adapter):
+    if is_tied_embed_and_head(adapter):
         head = adapter.get_lm_head()
         head.weight = nn.Parameter(head.weight.data.clone())
 
@@ -61,11 +57,7 @@ def fold_all_rmsnorms(adapter: TransformerAdapter) -> None:
 def apply_orthogonal_rotation(
     adapter: TransformerAdapter, Q: torch.Tensor
 ) -> None:
-    """Rotate an already RMSNorm-folded Transformer in-place by orthogonal Q (d x d).
-
-    Because Q^T Q = Q Q^T = I and every RMSNorm has unit weights, this operation
-    is mathematically function-preserving (logits unchanged up to float precision).
-    """
+    """Rotate an already RMSNorm-folded Transformer in-place by orthogonal Q (d x d)."""
     d = adapter.d_model
     if Q.shape != (d, d):
         raise ValueError(f"Expected Q of shape ({d}, {d}), got {tuple(Q.shape)}")
@@ -78,19 +70,17 @@ def apply_orthogonal_rotation(
         emb.weight.data.copy_((w @ Q64).to(device=emb.weight.device, dtype=emb.weight.dtype))
 
     def rot_in(lin: nn.Linear) -> None:
-        # y = x W^T + b  =>  (x Q)(W Q)^T + b = x W^T + b  (bias unchanged!)
         w = lin.weight.data.to(device="cpu", dtype=torch.float64)
         lin.weight.data.copy_((w @ Q64).to(device=lin.weight.device, dtype=lin.weight.dtype))
 
     def rot_out(lin: nn.Linear) -> None:
-        # (h W^T + b) Q = h (Q^T W)^T + (b Q)
         w = lin.weight.data.to(device="cpu", dtype=torch.float64)
         lin.weight.data.copy_((Qt64 @ w).to(device=lin.weight.device, dtype=lin.weight.dtype))
         if lin.bias is not None:
             b = lin.bias.data.to(device="cpu", dtype=torch.float64)
             lin.bias.data.copy_((b @ Q64).to(device=lin.bias.device, dtype=lin.bias.dtype))
 
-    tied = _is_tied_embed_and_head(adapter)
+    tied = is_tied_embed_and_head(adapter)
     rot_embed(adapter.get_embed_tokens())
     for idx in range(adapter.num_layers):
         rot_in(adapter.get_q_proj(idx))
@@ -107,10 +97,26 @@ def apply_orthogonal_rotation(
 def _head_flat_indices(
     kept_heads: list[int], teacher_head_dim: int, student_head_dim: int
 ) -> list[int]:
-    rows: list[int] = []
+    """Build flat channel indices preserving split-half RoPE pairs (i, i + hd // 2)."""
+    if student_head_dim == teacher_head_dim:
+        rows: list[int] = []
+        for h in kept_heads:
+            start = h * teacher_head_dim
+            rows.extend(range(start, start + teacher_head_dim))
+        return rows
+
+    if teacher_head_dim % 2 != 0 or student_head_dim % 2 != 0:
+        raise ValueError(
+            f"RoPE-paired head_dim slicing requires even dims; got "
+            f"teacher={teacher_head_dim}, student={student_head_dim}"
+        )
+    half_t = teacher_head_dim // 2
+    half_s = student_head_dim // 2
+    rows = []
     for h in kept_heads:
         start = h * teacher_head_dim
-        rows.extend(range(start, start + student_head_dim))
+        rows.extend(range(start, start + half_s))
+        rows.extend(range(start + half_t, start + half_t + half_s))
     return rows
 
 
@@ -142,11 +148,13 @@ def transfer_projected_weights(
     kept_layers: list[int],
     kept_kv_groups_per_layer: list[list[int]],
     kept_mlp_indices_per_layer: list[list[int]],
+    allow_head_dim_slice: bool = False,
 ) -> None:
     """Populate student weights from RMSNorm-folded teacher using coupled projections.
 
-    Supports both bias-free (Llama/Mistral) and biased (Qwen2) projections,
-    as well as tied word embeddings (untied safely during transfer).
+    By default enforces ``student.head_dim == teacher.head_dim`` to keep RoPE
+    rotary frequency pairs intact. Set ``allow_head_dim_slice=True`` to slice
+    symmetric split-half RoPE pairs ``(i, i + head_dim // 2)``.
     """
     d_t, d_s = teacher.d_model, student.d_model
     if residual_proj.shape != (d_t, d_s):
@@ -157,6 +165,13 @@ def transfer_projected_weights(
         raise ValueError(
             f"student head_dim ({student.head_dim}) cannot exceed "
             f"teacher head_dim ({teacher.head_dim})"
+        )
+    if student.head_dim != teacher.head_dim and not allow_head_dim_slice:
+        raise ValueError(
+            f"student head_dim ({student.head_dim}) != teacher head_dim ({teacher.head_dim}). "
+            "Slicing head_dim disrupts RoPE frequency pairs. Keep head_dim matched "
+            "(adjust n_heads so d_model = n_heads * teacher.head_dim), or pass "
+            "allow_head_dim_slice=True in CompressionConfig for paired split-half slicing."
         )
 
     P = residual_proj.to(dtype=torch.float64, device="cpu")
@@ -216,7 +231,6 @@ def transfer_projected_weights(
         student.get_attn_norm(s_idx).weight.data.fill_(1.0)
         student.get_mlp_norm(s_idx).weight.data.fill_(1.0)
 
-        # Attention projections (weights + optional biases for Qwen2-style layers)
         src_q, dst_q = teacher.get_q_proj(t_idx), student.get_q_proj(s_idx)
         src_k, dst_k = teacher.get_k_proj(t_idx), student.get_k_proj(s_idx)
         src_v, dst_v = teacher.get_v_proj(t_idx), student.get_v_proj(s_idx)
@@ -237,7 +251,6 @@ def transfer_projected_weights(
         _copy_linear_bias(src_v, dst_v, row_indices=kv_idx_t)
         _copy_linear_bias(src_o, dst_o, out_proj=P)
 
-        # SwiGLU MLP projections (strictly synchronized gate, up, down)
         src_g, dst_g = teacher.get_mlp_gate(t_idx), student.get_mlp_gate(s_idx)
         src_u, dst_u = teacher.get_mlp_up(t_idx), student.get_mlp_up(s_idx)
         src_d, dst_d = teacher.get_mlp_down(t_idx), student.get_mlp_down(s_idx)

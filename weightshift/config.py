@@ -60,6 +60,8 @@ class CompressionConfig:
     depth_strategy: DepthStrategy = "block_importance"
     max_calibration_batches: int = 32
     covariance_eps: float = 1e-6
+    trace_normalize_covariance: bool = True
+    allow_head_dim_slice: bool = False
     device: str | None = None
     dtype: str = "float32"
 
@@ -90,6 +92,7 @@ class CompressionReport:
     calibration_tokens: int
     strategies: dict[str, str]
     layer_reports: list[LayerReport] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -16,7 +16,7 @@ from weightshift.distill import (
 )
 from weightshift.layernorm import CenteredRMSNorm, fold_layernorm_into_linears
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __all__ = [
     "__version__",
